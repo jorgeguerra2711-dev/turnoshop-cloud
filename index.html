@@ -312,13 +312,24 @@ CREATE TABLE orders (
         <div class="flex justify-center">
           <div id="share-qr-box" class="p-4 bg-white rounded-2xl border-2 border-slate-200 shadow-sm inline-block"></div>
         </div>
-        <div class="text-left space-y-1.5">
-          <label class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Enlace exclusivo del cliente</label>
-          <div class="flex gap-2">
-            <input id="share-link-input" readonly class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none" />
-            <button type="button" onclick="copyShareLink()" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold transition shrink-0">
-              Copiar
-            </button>
+        <div class="text-left space-y-3">
+          <div class="space-y-1">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-slate-500">1. Link para tus clientes (solo Tienda Pública)</label>
+            <div class="flex gap-2">
+              <input id="share-link-input" readonly class="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 focus:outline-none" />
+              <button type="button" onclick="copyShareLink('share-link-input', 'Link para clientes copiado.')" class="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold transition shrink-0">
+                Copiar
+              </button>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">2. Link para el dueño (Panel Comercio + Tienda, sin otros negocios)</label>
+            <div class="flex gap-2">
+              <input id="share-merchant-input" readonly class="flex-1 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 py-2 text-xs font-mono text-indigo-950 focus:outline-none" />
+              <button type="button" onclick="copyShareLink('share-merchant-input', 'Link del Panel Comercio copiado.')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shrink-0">
+                Copiar
+              </button>
+            </div>
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2.5 pt-1">
@@ -523,6 +534,7 @@ CREATE TABLE orders (
     let state = {
       view: 'storefront',
       clientOnlyMode: false,
+      merchantOnlyMode: false,
       activeTenantId: 'polleria-tito',
       merchantTab: 'catalog', // 'catalog' | 'orders' | 'brand'
       tenants: [],
@@ -668,6 +680,8 @@ CREATE TABLE orders (
     });
 
     function switchView(view) {
+      if (state.clientOnlyMode && view !== 'storefront') return;
+      if (state.merchantOnlyMode && view === 'admin') return;
       state.view = view;
       destroyMap();
       render();
@@ -1311,8 +1325,29 @@ CREATE TABLE orders (
         }
         return;
       }
-      if (nav) nav.classList.remove('hidden');
-      if (selWrap) selWrap.classList.remove('hidden');
+      const navAdmin = document.getElementById('nav-admin');
+      if (state.merchantOnlyMode) {
+        if (nav) nav.classList.remove('hidden');
+        if (navAdmin) navAdmin.classList.add('hidden');
+        if (selWrap) selWrap.classList.add('hidden');
+        const t = getActiveTenant();
+        if (brand) {
+          brand.innerHTML = `
+            ${t.logoData
+              ? `<img src="${t.logoData}" class="w-9 h-9 rounded-xl object-cover border border-slate-200 shrink-0" />`
+              : `<div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0"><i data-lucide="store" class="w-5 h-5"></i></div>`
+            }
+            <div class="leading-tight truncate">
+              <span class="font-extrabold text-slate-900 tracking-tight text-base truncate block">${escapeHtml(t.name)}</span>
+              <p class="text-[11px] text-slate-500 truncate">Panel del Comercio</p>
+            </div>
+          `;
+        }
+      } else {
+        if (nav) nav.classList.remove('hidden');
+        if (navAdmin) navAdmin.classList.remove('hidden');
+        if (selWrap) selWrap.classList.remove('hidden');
+      }
       const sel = document.getElementById('global-tenant-select');
       sel.innerHTML = state.tenants.map(t => `
         <option value="${t.id}" ${t.id === state.activeTenantId ? 'selected' : ''}>${escapeHtml(t.name)}</option>
@@ -2092,23 +2127,38 @@ CREATE TABLE orders (
         }
         if (modo === 'cliente' || modo === 'client') {
           state.clientOnlyMode = true;
+          state.merchantOnlyMode = false;
           state.view = 'storefront';
+        } else if (modo === 'comercio' || modo === 'negocio' || modo === 'merchant') {
+          state.merchantOnlyMode = true;
+          state.clientOnlyMode = false;
+          state.view = 'merchant';
         }
       } catch (e) {}
     }
 
-    function getExclusiveClientUrl(tenant) {
-      const base = (window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file:'))
+    function getBaseAppUrl() {
+      return (window.location.origin && window.location.origin !== 'null' && !window.location.origin.startsWith('file:'))
         ? (window.location.origin + window.location.pathname)
         : 'https://turnoshop-cloud.vercel.app/';
-      return `${base}?tienda=${encodeURIComponent(tenant.id)}&modo=cliente`;
+    }
+
+    function getExclusiveClientUrl(tenant) {
+      return `${getBaseAppUrl()}?tienda=${encodeURIComponent(tenant.id)}&modo=cliente`;
+    }
+
+    function getExclusiveMerchantUrl(tenant) {
+      return `${getBaseAppUrl()}?tienda=${encodeURIComponent(tenant.id)}&modo=comercio`;
     }
 
     function openShareModal(tenantId) {
       const tenant = state.tenants.find(t => t.id === tenantId) || getActiveTenant();
       const url = getExclusiveClientUrl(tenant);
-      document.getElementById('share-modal-title').textContent = `QR exclusivo · ${tenant.name}`;
+      const merchantUrl = getExclusiveMerchantUrl(tenant);
+      document.getElementById('share-modal-title').textContent = `Links y QR · ${tenant.name}`;
       document.getElementById('share-link-input').value = url;
+      const mInput = document.getElementById('share-merchant-input');
+      if (mInput) mInput.value = merchantUrl;
       document.getElementById('share-open-link').href = url;
       const qrBox = document.getElementById('share-qr-box');
       qrBox.innerHTML = '';
@@ -2136,21 +2186,21 @@ CREATE TABLE orders (
       m.classList.remove('flex');
     }
 
-    function copyShareLink() {
-      const input = document.getElementById('share-link-input');
+    function copyShareLink(inputId = 'share-link-input', msg = 'Link copiado para enviar por WhatsApp.') {
+      const input = document.getElementById(inputId);
       if (!input) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(input.value).then(() => {
-          showToast('Link exclusivo copiado para enviar por WhatsApp.', 'emerald');
+          showToast(msg, 'emerald');
         }).catch(() => {
           input.select();
           document.execCommand('copy');
-          showToast('Link exclusivo copiado.', 'emerald');
+          showToast(msg, 'emerald');
         });
       } else {
         input.select();
         document.execCommand('copy');
-        showToast('Link exclusivo copiado.', 'emerald');
+        showToast(msg, 'emerald');
       }
     }
 
